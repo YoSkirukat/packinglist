@@ -19,6 +19,7 @@ model User {
   shipments    Shipment[]
   logs         ActivityLog[]
   transfers    StockTransfer[]
+  writeOffs    StockWriteOff[]
 
   @@index([login])
 }
@@ -30,6 +31,7 @@ model Warehouse {
   shipments     Shipment[]
   transfersFrom StockTransfer[] @relation("TransferFrom")
   transfersTo   StockTransfer[] @relation("TransferTo")
+  writeOffs     StockWriteOff[]
 }
 
 model Shipment {
@@ -160,6 +162,52 @@ model StockTransferAllocation {
   id            String            @id @default(cuid())
   lineId        String
   line          StockTransferLine @relation(fields: [lineId], references: [id], onDelete: Cascade)
+  packingItemId String
+  shipmentId    String
+  cartonNo      Int
+  qty           Float
+
+  @@index([lineId])
+  @@index([packingItemId, cartonNo])
+  @@index([shipmentId])
+}
+
+model StockWriteOff {
+  id          String              @id @default(cuid())
+  warehouseId String
+  warehouse   Warehouse           @relation(fields: [warehouseId], references: [id])
+  reason      String              @default("")
+  note        String              @default("")
+  createdById String
+  createdBy   User                @relation(fields: [createdById], references: [id])
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+  lines       StockWriteOffLine[]
+
+  @@index([createdAt])
+  @@index([warehouseId])
+}
+
+model StockWriteOffLine {
+  id             String                    @id @default(cuid())
+  writeOffId     String
+  writeOff       StockWriteOff             @relation(fields: [writeOffId], references: [id], onDelete: Cascade)
+  productId      String?
+  productName    String
+  productCode    String                    @default("")
+  productArticle String                    @default("")
+  note           String                    @default("")
+  qty            Float
+  sortOrder      Int                       @default(0)
+  allocations    StockWriteOffAllocation[]
+
+  @@index([writeOffId])
+}
+
+model StockWriteOffAllocation {
+  id            String            @id @default(cuid())
+  lineId        String
+  line          StockWriteOffLine @relation(fields: [lineId], references: [id], onDelete: Cascade)
   packingItemId String
   shipmentId    String
   cartonNo      Int

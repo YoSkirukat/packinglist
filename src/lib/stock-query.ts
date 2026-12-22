@@ -15,7 +15,44 @@ function roundTo(value: number, digits: number) {
   return Math.round(value * factor) / factor;
 }
 
-export async function loadUsedQtyByCarton(excludeTransferId?: string | null) {
+export async function loadWriteOffUsedByCarton(input: {
+  warehouseId?: string | null;
+  shipmentId?: string | null;
+  excludeWriteOffId?: string | null;
+}) {
+  const usedByKey: Record<string, number> = {};
+  if (!input.warehouseId) return usedByKey;
+
+  const allocations = await prisma.stockWriteOffAllocation.findMany({
+    where: {
+      ...(input.shipmentId ? { shipmentId: input.shipmentId } : {}),
+      line: {
+        writeOff: { warehouseId: input.warehouseId },
+        ...(input.excludeWriteOffId
+          ? { writeOffId: { not: input.excludeWriteOffId } }
+          : {}),
+      },
+    },
+    select: {
+      packingItemId: true,
+      cartonNo: true,
+      qty: true,
+    },
+  });
+
+  for (const row of allocations) {
+    const key = allocationKey(row.packingItemId, row.cartonNo);
+    usedByKey[key] = (usedByKey[key] ?? 0) + row.qty;
+  }
+  return usedByKey;
+}
+
+export async function loadUsedQtyByCarton(input?: {
+  excludeTransferId?: string | null;
+  excludeWriteOffId?: string | null;
+  writeOffWarehouseId?: string | null;
+}) {
+  const excludeTransferId = input?.excludeTransferId ?? null;
   const allocations = await prisma.stockTransferAllocation.findMany({
     where: excludeTransferId
       ? { line: { transferId: { not: excludeTransferId } } }
@@ -32,6 +69,14 @@ export async function loadUsedQtyByCarton(excludeTransferId?: string | null) {
     const key = allocationKey(row.packingItemId, row.cartonNo);
     usedByKey[key] = (usedByKey[key] ?? 0) + row.qty;
   }
+
+  const writeOffUsed = await loadWriteOffUsedByCarton({
+    warehouseId: input?.writeOffWarehouseId,
+    excludeWriteOffId: input?.excludeWriteOffId,
+  });
+  for (const [key, qty] of Object.entries(writeOffUsed)) {
+    usedByKey[key] = (usedByKey[key] ?? 0) + qty;
+  }
   return usedByKey;
 }
 
@@ -39,24 +84,39 @@ export async function loadUsedQtyForShipment(
   shipmentId: string,
   excludeTransferId?: string | null,
 ) {
-  const allocations = await prisma.stockTransferAllocation.findMany({
-    where: {
-      shipmentId,
-      ...(excludeTransferId
-        ? { line: { transferId: { not: excludeTransferId } } }
-        : {}),
-    },
-    select: {
-      packingItemId: true,
-      cartonNo: true,
-      qty: true,
-    },
-  });
+  const [allocations, shipment] = await Promise.all([
+    prisma.stockTransferAllocation.findMany({
+      where: {
+        shipmentId,
+        ...(excludeTransferId
+          ? { line: { transferId: { not: excludeTransferId } } }
+          : {}),
+      },
+      select: {
+        packingItemId: true,
+        cartonNo: true,
+        qty: true,
+      },
+    }),
+    prisma.shipment.findUnique({
+      where: { id: shipmentId },
+      select: { warehouseId: true },
+    }),
+  ]);
 
   const usedByKey: Record<string, number> = {};
   for (const row of allocations) {
     const key = allocationKey(row.packingItemId, row.cartonNo);
     usedByKey[key] = (usedByKey[key] ?? 0) + row.qty;
+  }
+
+  // Списания уменьшают остаток только того склада, на котором они оформлены.
+  const writeOffUsed = await loadWriteOffUsedByCarton({
+    warehouseId: shipment?.warehouseId ?? null,
+    shipmentId,
+  });
+  for (const [key, qty] of Object.entries(writeOffUsed)) {
+    usedByKey[key] = (usedByKey[key] ?? 0) + qty;
   }
   return usedByKey;
 }
@@ -64,6 +124,7 @@ export async function loadUsedQtyForShipment(
 export async function getWarehouseCartonSlots(input: {
   warehouseId: string;
   excludeTransferId?: string | null;
+  excludeWriteOffId?: string | null;
 }): Promise<CartonSlot[]> {
   const shipments = await prisma.shipment.findMany({
     where: { warehouseId: input.warehouseId },
@@ -102,7 +163,11 @@ export async function getWarehouseCartonSlots(input: {
     }
   }
 
-  const usedByKey = await loadUsedQtyByCarton(input.excludeTransferId);
+  const usedByKey = await loadUsedQtyByCarton({
+    excludeTransferId: input.excludeTransferId,
+    excludeWriteOffId: input.excludeWriteOffId,
+    writeOffWarehouseId: input.warehouseId,
+  });
   return buildCartonSlots({ items, shipmentTitles, usedByKey });
 }
 
@@ -216,6 +281,7 @@ export function groupSlotsToProducts(
 
 export async function getInboundWarehouseCartonSlots(
   warehouseId: string,
+  options?: { excludeWriteOffId?: string | null },
 ): Promise<CartonSlot[]> {
   const transfers = await prisma.stockTransfer.findMany({
     where: { toWarehouseId: warehouseId },
@@ -325,7 +391,52 @@ export async function getInboundWarehouseCartonSlots(
     }
   }
 
+  // Списания, оформленные на этом складе, уменьшают приход по перемещениям.
+  const writeOffUsed = await loadWriteOffUsedByCarton({
+    warehouseId,
+    excludeWriteOffId: options?.excludeWriteOffId ?? null,
+  });
+  for (const [key, slot] of [...merged.entries()]) {
+    const used = writeOffUsed[key] ?? 0;
+    if (used <= 0) continue;
+    slot.available = roundTo(Math.max(0, slot.available - used), 3);
+    if (slot.available <= 0) merged.delete(key);
+  }
+
   return [...merged.values()];
+}
+
+export function mergeCartonSlotsByKey(slots: CartonSlot[]): CartonSlot[] {
+  const byKey = new Map<string, CartonSlot>();
+  for (const slot of slots) {
+    const key = allocationKey(slot.packingItemId, slot.cartonNo);
+    const existing = byKey.get(key);
+    if (existing) {
+      existing.available = roundTo(existing.available + slot.available, 3);
+      existing.initialQty = roundTo(existing.initialQty + slot.initialQty, 3);
+    } else {
+      byKey.set(key, { ...slot });
+    }
+  }
+  return [...byKey.values()].filter((slot) => slot.available > 0);
+}
+
+// Остатки склада в разрезе коробок: товары из поставок этого склада
+// и приходы по перемещениям, за вычетом перемещений и списаний.
+export async function getWarehouseStockSlots(input: {
+  warehouseId: string;
+  excludeWriteOffId?: string | null;
+}): Promise<CartonSlot[]> {
+  const [localSlots, inboundSlots] = await Promise.all([
+    getWarehouseCartonSlots({
+      warehouseId: input.warehouseId,
+      excludeWriteOffId: input.excludeWriteOffId,
+    }),
+    getInboundWarehouseCartonSlots(input.warehouseId, {
+      excludeWriteOffId: input.excludeWriteOffId,
+    }),
+  ]);
+  return mergeCartonSlotsByKey([...localSlots, ...inboundSlots]);
 }
 
 export type WarehouseStock = {
@@ -336,15 +447,21 @@ export type WarehouseStock = {
 
 export async function getWarehouseStock(
   warehouseId: string,
+  options?: {
+    query?: string;
+    limit?: number;
+    excludeWriteOffId?: string | null;
+  },
 ): Promise<WarehouseStock> {
-  const [localSlots, inboundSlots] = await Promise.all([
-    getWarehouseCartonSlots({ warehouseId }),
-    getInboundWarehouseCartonSlots(warehouseId),
-  ]);
+  const slots = await getWarehouseStockSlots({
+    warehouseId,
+    excludeWriteOffId: options?.excludeWriteOffId,
+  });
 
   const products = groupSlotsToProducts(
-    [...localSlots, ...inboundSlots],
-    "",
+    slots,
+    options?.query ?? "",
+    options?.limit,
   ).map((p) => ({
     ...p,
     cartonCount: p.cartons.filter((c) => c.available > 0).length,

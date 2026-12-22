@@ -17,8 +17,18 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Укажите склад" }, { status: 400 });
   }
 
-  const { products, totalWeight, totalVolume } =
-    await getWarehouseStock(warehouseId);
+  const q = String(searchParams.get("q") ?? "");
+  const limitParam = searchParams.get("limit");
+  const limitValue = limitParam ? Number(limitParam) : NaN;
+  const limit = Number.isFinite(limitValue)
+    ? Math.min(Math.max(limitValue, 1), 200)
+    : undefined;
+  const excludeWriteOffId = searchParams.get("excludeWriteOffId");
+
+  const { products, totalWeight, totalVolume } = await getWarehouseStock(
+    warehouseId,
+    { query: q, limit, excludeWriteOffId },
+  );
   const photoFiles = await listProductPhotos();
 
   return NextResponse.json({

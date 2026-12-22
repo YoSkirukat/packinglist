@@ -63,9 +63,12 @@ export type TransferLineInput = {
   productName: string;
   productCode?: string;
   productArticle?: string;
+  note?: string;
   qty: number;
   cartons: LineAllocationInput[];
 };
+
+export type WriteOffLineInput = TransferLineInput;
 
 function roundQty(n: number) {
   return Math.round(n * 1000) / 1000;
@@ -280,30 +283,19 @@ export function remainingPcsForItem(
   return roundQty(remaining);
 }
 
-export function validateTransferLines(input: {
-  fromWarehouseId: string;
-  toWarehouseId: string;
-  lines: TransferLineInput[];
-  slots: CartonSlot[];
-}) {
-  if (!input.fromWarehouseId || !input.toWarehouseId) {
-    throw new Error("Укажите склад-источник и склад-получатель");
-  }
-  if (input.fromWarehouseId === input.toWarehouseId) {
-    throw new Error("Склад-источник и склад-получатель должны отличаться");
-  }
-  if (input.lines.length === 0) {
-    throw new Error("Добавьте хотя бы один товар");
-  }
-
+function validateAllocationLines(
+  lines: TransferLineInput[],
+  slots: CartonSlot[],
+  usageLabel: string,
+) {
   const slotMap = new Map(
-    input.slots.map((s) => [allocationKey(s.packingItemId, s.cartonNo), s]),
+    slots.map((s) => [allocationKey(s.packingItemId, s.cartonNo), s]),
   );
 
-  // Prevent double-use of the same carton across lines in one transfer
+  // Prevent double-use of the same carton across lines in one document
   const reserved = new Map<string, number>();
 
-  return input.lines.map((line, index) => {
+  return lines.map((line, index) => {
     const qty = Number(line.qty);
     if (!Number.isFinite(qty) || qty <= 0) {
       throw new Error(`Строка ${index + 1}: укажите количество больше 0`);
@@ -330,7 +322,7 @@ export function validateTransferLines(input: {
       const available = roundQty(slot.available - already);
       if (available <= 0) {
         throw new Error(
-          `Строка ${index + 1}: коробка ${c.cartonNo} уже использована в этом перемещении`,
+          `Строка ${index + 1}: коробка ${c.cartonNo} уже использована в этом ${usageLabel}`,
         );
       }
       return {
@@ -352,9 +344,44 @@ export function validateTransferLines(input: {
       productName: line.productName.trim(),
       productCode: (line.productCode || "").trim(),
       productArticle: (line.productArticle || "").trim(),
+      note: (line.note || "").trim(),
       qty,
       sortOrder: index,
       allocations,
     };
   });
+}
+
+export function validateTransferLines(input: {
+  fromWarehouseId: string;
+  toWarehouseId: string;
+  lines: TransferLineInput[];
+  slots: CartonSlot[];
+}) {
+  if (!input.fromWarehouseId || !input.toWarehouseId) {
+    throw new Error("Укажите склад-источник и склад-получатель");
+  }
+  if (input.fromWarehouseId === input.toWarehouseId) {
+    throw new Error("Склад-источник и склад-получатель должны отличаться");
+  }
+  if (input.lines.length === 0) {
+    throw new Error("Добавьте хотя бы один товар");
+  }
+
+  return validateAllocationLines(input.lines, input.slots, "перемещении");
+}
+
+export function validateWriteOffLines(input: {
+  warehouseId: string;
+  lines: WriteOffLineInput[];
+  slots: CartonSlot[];
+}) {
+  if (!input.warehouseId) {
+    throw new Error("Укажите склад");
+  }
+  if (input.lines.length === 0) {
+    throw new Error("Добавьте хотя бы один товар");
+  }
+
+  return validateAllocationLines(input.lines, input.slots, "списании");
 }

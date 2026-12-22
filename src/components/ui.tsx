@@ -11,6 +11,7 @@ const NAV_BEFORE = [
   { href: "/shipments", label: "Поставки" },
   { href: "/stock", label: "Остатки" },
   { href: "/transfers", label: "Перемещение товаров" },
+  { href: "/writeoffs", label: "Списание" },
 ];
 
 const NAV_AFTER = [{ href: "/settings", label: "Настройки" }];
