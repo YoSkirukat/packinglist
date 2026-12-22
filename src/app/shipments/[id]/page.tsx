@@ -8,6 +8,10 @@ import { ShipmentWarehouseField } from "@/components/ShipmentWarehouseField";
 import { prisma } from "@/lib/prisma";
 import { summarizeItems } from "@/lib/packing-list";
 import { ensureSplitPackingItems } from "@/lib/catalog";
+import { findProductPhoto, listProductPhotos, productPhotoUrl } from "@/lib/product-photos";
+import { remainingPcsForItem } from "@/lib/stock";
+import { loadUsedQtyForShipment } from "@/lib/stock-query";
+
 import {
   formatDateTime,
   formatNumber,
@@ -39,7 +43,20 @@ export default async function ShipmentPage({
 
   if (!shipment) notFound();
 
+  const [photoFiles, usedByKey] = await Promise.all([
+    listProductPhotos(),
+    loadUsedQtyForShipment(id),
+  ]);
+  const photoUrls: Record<string, string> = {};
+  const remainingById: Record<string, number | null> = {};
+  for (const item of shipment.items) {
+    const file = findProductPhoto(photoFiles, item.mappedCode, item.mappedArticle);
+    if (file) photoUrls[item.id] = productPhotoUrl(file);
+    remainingById[item.id] = remainingPcsForItem(item, usedByKey);
+  }
+
   const sum = summarizeItems(shipment.items);
+
 
   return (
     <div>
@@ -94,23 +111,23 @@ export default async function ShipmentPage({
         </div>
 
         <div className="space-y-4">
-          {shipment.items.length === 0 ? (
-            <Panel className="fade-in px-4 py-4">
-              <PackingListUpload shipmentId={shipment.id} hasItems={false} />
-            </Panel>
-          ) : (
-            <>
-              <Panel className="fade-in">
-                <div className="border-b border-[var(--border)] px-4 py-3 text-sm font-medium">
-                  Товары из packing list
-                </div>
-                <PackingItemsTable items={shipment.items} shipmentId={shipment.id} />
-              </Panel>
-              <Panel className="fade-in px-4 py-4">
-                <PackingListUpload shipmentId={shipment.id} hasItems />
-              </Panel>
-            </>
-          )}
+          <Panel className="fade-in">
+            <div className="border-b border-[var(--border)] px-4 py-3 text-sm font-medium">
+              Товары из packing list
+            </div>
+            <PackingItemsTable
+              items={shipment.items}
+              shipmentId={shipment.id}
+              photoUrls={photoUrls}
+              remainingById={remainingById}
+            />
+          </Panel>
+          <Panel className="fade-in px-4 py-4">
+            <PackingListUpload
+              shipmentId={shipment.id}
+              hasItems={shipment.items.length > 0}
+            />
+          </Panel>
         </div>
       </PageShell>
     </div>
