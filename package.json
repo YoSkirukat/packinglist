@@ -8,6 +8,7 @@
     "start": "next start",
     "prestart": "prisma db push",
     "lint": "eslint",
+    "deploy": "bash scripts/deploy.sh",
     "db:push": "prisma db push",
     "db:studio": "prisma studio",
     "postinstall": "prisma generate"
