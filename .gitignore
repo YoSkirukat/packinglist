@@ -54,3 +54,6 @@ next-env.d.ts
 
 # product photos (large local data)
 /picture
+
+# Windows NTFS alternate data streams (появляются при копировании из Windows/WSL)
+*:Zone.Identifier
