@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireApiUser } from "@/lib/auth";
 import { logActivity } from "@/lib/activity";
+import { isShipmentStatus, shipmentStatusLabel } from "@/lib/shipment-status";
 
 export async function GET(
   _request: Request,
@@ -43,7 +44,7 @@ export async function PATCH(
     }
 
     const body = await request.json().catch(() => ({}));
-    const data: { warehouseId?: string | null } = {};
+    const data: { warehouseId?: string | null; status?: string } = {};
 
     if ("warehouseId" in body) {
       const warehouseId =
@@ -59,6 +60,14 @@ export async function PATCH(
         }
       }
       data.warehouseId = warehouseId;
+    }
+
+    if ("status" in body) {
+      const status = String(body.status ?? "").trim();
+      if (!isShipmentStatus(status)) {
+        return NextResponse.json({ error: "Неизвестный статус поставки" }, { status: 400 });
+      }
+      data.status = status;
     }
 
     if (Object.keys(data).length === 0) {
@@ -79,6 +88,15 @@ export async function PATCH(
         message: updated.warehouse
           ? `${user.login} назначил склад «${updated.warehouse.name}» для поставки «${updated.title}»`
           : `${user.login} снял склад с поставки «${updated.title}»`,
+      });
+    }
+
+    if (data.status && data.status !== shipment.status) {
+      await logActivity({
+        userId: user.id,
+        shipmentId: id,
+        action: "shipment.status",
+        message: `${user.login} изменил статус поставки «${updated.title}»: ${shipmentStatusLabel(shipment.status)} → ${shipmentStatusLabel(data.status)}`,
       });
     }
 

@@ -1,10 +1,11 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { AppHeader, PageShell, Panel, StatusBadge } from "@/components/ui";
+import { AppHeader, PageShell, Panel } from "@/components/ui";
 import { PackingListUpload } from "@/components/PackingListUpload";
 import { PackingItemsTable } from "@/components/PackingItemsTable";
 import { ActivityLogButton } from "@/components/ActivityLogButton";
 import { ShipmentWarehouseField } from "@/components/ShipmentWarehouseField";
+import { ShipmentStatusField } from "@/components/ShipmentStatusField";
 import { prisma } from "@/lib/prisma";
 import { summarizeItems } from "@/lib/packing-list";
 import { ensureSplitPackingItems } from "@/lib/catalog";
@@ -12,12 +13,7 @@ import { findProductPhoto, listProductPhotos, productPhotoUrl } from "@/lib/prod
 import { remainingPcsForItem } from "@/lib/stock";
 import { loadUsedQtyForShipment } from "@/lib/stock-query";
 
-import {
-  formatDateTime,
-  formatNumber,
-  shipmentStatusLabel,
-  shipmentStatusTone,
-} from "@/lib/format";
+import { formatDateTime, formatNumber } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 
@@ -78,9 +74,11 @@ export default async function ShipmentPage({
         }
       >
         <div className="mb-4 flex flex-wrap items-center gap-3 text-sm text-[var(--muted)]">
-          <StatusBadge tone={shipmentStatusTone(shipment.status)}>
-            {shipmentStatusLabel(shipment.status)}
-          </StatusBadge>
+          <ShipmentStatusField
+            key={shipment.status}
+            shipmentId={shipment.id}
+            status={shipment.status}
+          />
           <span>Создал {shipment.createdBy.login}</span>
           <span>{formatDateTime(shipment.createdAt)}</span>
           {shipment.packingFileName ? (

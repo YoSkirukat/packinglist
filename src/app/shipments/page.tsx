@@ -1,15 +1,11 @@
 import Link from "next/link";
 import { DeleteShipmentButton } from "@/components/DeleteShipmentButton";
-import { AppHeader, EmptyState, PageShell, Panel, StatusBadge } from "@/components/ui";
+import { AppHeader, EmptyState, PageShell, Panel } from "@/components/ui";
+import { ShipmentStatusField } from "@/components/ShipmentStatusField";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { summarizeItems } from "@/lib/packing-list";
-import {
-  formatDateTime,
-  formatNumber,
-  shipmentStatusLabel,
-  shipmentStatusTone,
-} from "@/lib/format";
+import { formatDateTime, formatNumber } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
 
@@ -88,9 +84,11 @@ export default async function ShipmentsPage() {
                           </div>
                         </td>
                         <td>
-                          <StatusBadge tone={shipmentStatusTone(shipment.status)}>
-                            {shipmentStatusLabel(shipment.status)}
-                          </StatusBadge>
+                          <ShipmentStatusField
+                            key={`${shipment.id}-${shipment.status}`}
+                            shipmentId={shipment.id}
+                            status={shipment.status}
+                          />
                         </td>
                         <td>{formatNumber(sum.positions)}</td>
                         <td className="col-cartons">{formatNumber(sum.cartons)}</td>

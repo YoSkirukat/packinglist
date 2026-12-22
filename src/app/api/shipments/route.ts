@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireApiUser } from "@/lib/auth";
 import { logActivity } from "@/lib/activity";
+import { DEFAULT_SHIPMENT_STATUS } from "@/lib/shipment-status";
 
 export async function GET() {
   const { error } = await requireApiUser();
@@ -52,6 +53,7 @@ export async function POST(request: Request) {
         supplier,
         note,
         warehouseId,
+        status: DEFAULT_SHIPMENT_STATUS,
         createdById: user.id,
       },
     });

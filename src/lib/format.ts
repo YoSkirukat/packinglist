@@ -22,17 +22,3 @@ export function formatNumber(value?: number | null, digits = 0) {
     maximumFractionDigits: digits,
   }).format(value);
 }
-
-export function shipmentStatusLabel(status: string) {
-  const map: Record<string, string> = {
-    draft: "Черновик",
-    uploaded: "Пакинг-лист загружен",
-  };
-  return map[status] ?? status;
-}
-
-export function shipmentStatusTone(status: string): "default" | "ok" | "warn" | "info" {
-  if (status === "uploaded") return "ok";
-  if (status === "draft") return "warn";
-  return "default";
-}

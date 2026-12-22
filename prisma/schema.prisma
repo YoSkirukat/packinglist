@@ -39,7 +39,7 @@ model Shipment {
   title             String
   supplier          String        @default("Китай")
   note              String        @default("")
-  status            String        @default("draft") // draft | uploaded
+  status            String        @default("draft") // draft | uploaded | accepted
   packingFileName   String?
   packingFilePath   String?
   packingUploadedAt DateTime?
@@ -111,6 +111,9 @@ model PackingItem {
   product              CatalogProduct? @relation(fields: [productId], references: [id], onDelete: SetNull)
   pcsPerCarton         Float?
   totalPcs             Float?
+  // Фактически принятое количество, шт: переопределяет приход, рассчитанный
+  // по «шт / кор.» и коробкам (нужно, когда приходуется некратно коробкам).
+  receivedQty          Float?
   totalCartons         Float?
   grossWeightPerCarton Float?
   totalGrossWeight     Float?

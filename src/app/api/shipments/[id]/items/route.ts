@@ -5,6 +5,8 @@ import { logActivity } from "@/lib/activity";
 import { prisma } from "@/lib/prisma";
 import { applyMappingsToItems } from "@/lib/catalog";
 import { normalizeSupplierName } from "@/lib/packing-list";
+import { allocationKey, expandItemCartons } from "@/lib/stock";
+import { loadUsedQtyForShipment } from "@/lib/stock-query";
 
 const NUMERIC_FIELDS = [
   "cartonFrom",
@@ -33,6 +35,7 @@ const FIELD_LABELS: Record<string, string> = {
   mark: "Маркировка",
   pcsPerCarton: "Шт / кор.",
   totalPcs: "Всего шт",
+  remainingQty: "Остаток шт",
   totalCartons: "Коробок",
   grossWeightPerCarton: "Вес / кор., кг",
   totalGrossWeight: "Всего кг",
@@ -71,6 +74,17 @@ function numberValue(value: unknown, field: string) {
 
 function round3(value: number) {
   return Math.round(value * 1000) / 1000;
+}
+
+function usedQtyForCartons(
+  itemId: string,
+  cartonNos: number[],
+  usedByKey: Record<string, number>,
+) {
+  return cartonNos.reduce(
+    (sum, cartonNo) => sum + (usedByKey[allocationKey(itemId, cartonNo)] ?? 0),
+    0,
+  );
 }
 
 function parseCartonLabel(raw: unknown) {
@@ -144,6 +158,9 @@ export async function POST(
         if (field === "cartonFrom" || field === "cartonTo") continue;
         numbers[field] = numberValue(source[field] ?? null, field);
       }
+      // Остаток для новой строки — это и есть фактически принятое количество:
+      // израсходовать из неё ещё ничего не успели.
+      const receivedQty = numberValue(source.remainingQty ?? null, "remainingQty");
 
       const label = parseCartonLabel(source.cartonLabel);
       const totalCartons =
@@ -184,6 +201,7 @@ export async function POST(
         nameLocked: true,
         pcsPerCarton: numbers.pcsPerCarton ?? null,
         totalPcs,
+        receivedQty,
         totalCartons,
         grossWeightPerCarton: numbers.grossWeightPerCarton ?? null,
         totalGrossWeight,
@@ -270,12 +288,18 @@ export async function PATCH(
     ];
     const existing = await prisma.packingItem.findMany({
       where: { shipmentId: id, id: { in: ids } },
-      select: { id: true },
     });
-    const allowed = new Set(existing.map((item) => item.id));
-    if (ids.some((itemId) => !allowed.has(itemId))) {
+    const existingById = new Map(existing.map((item) => [item.id, item]));
+    if (ids.some((itemId) => !existingById.has(itemId))) {
       return NextResponse.json({ error: "Строка поставки не найдена" }, { status: 404 });
     }
+
+    // Остаток правят в штуках «на сейчас», а храним фактически принятое
+    // количество, поэтому нужны уже израсходованные с коробок штуки.
+    const remainingRequested = rawUpdates.some(
+      (row) => (row as { remainingQty?: unknown } | null)?.remainingQty !== undefined,
+    );
+    const usedByKey = remainingRequested ? await loadUsedQtyForShipment(id) : {};
 
     const changedFields = new Set<string>();
     const operations: Prisma.PrismaPromise<unknown>[] = [];
@@ -283,7 +307,8 @@ export async function PATCH(
     for (const row of rawUpdates) {
       const source = (row ?? {}) as Record<string, unknown>;
       const itemId = String(source.id ?? "");
-      if (!allowed.has(itemId)) continue;
+      const item = existingById.get(itemId);
+      if (!item) continue;
 
       const data: Record<string, unknown> = {};
       for (const field of NUMERIC_FIELDS) {
@@ -298,6 +323,26 @@ export async function PATCH(
           .trim()
           .slice(0, maxLength);
         changedFields.add(field);
+      }
+      if (source.remainingQty !== undefined) {
+        const remaining = numberValue(source.remainingQty, "remainingQty");
+        if (remaining == null) {
+          // Пустое поле — возвращаем расчёт остатка по коробкам.
+          data.receivedQty = null;
+        } else {
+          const cartonNos = expandItemCartons({
+            ...item,
+            cartonLabel:
+              typeof data.cartonLabel === "string" ? data.cartonLabel : item.cartonLabel,
+            cartonFrom:
+              "cartonFrom" in data ? (data.cartonFrom as number | null) : item.cartonFrom,
+            cartonTo: "cartonTo" in data ? (data.cartonTo as number | null) : item.cartonTo,
+          });
+          data.receivedQty = round3(
+            remaining + usedQtyForCartons(item.id, cartonNos, usedByKey),
+          );
+        }
+        changedFields.add("remainingQty");
       }
       if (Object.keys(data).length === 0) continue;
 

@@ -5,6 +5,8 @@ export type PackingItemCartonSource = {
   cartonTo: number | null;
   pcsPerCarton: number | null;
   totalPcs: number | null;
+  // Фактически принятое количество, шт: переопределяет приход по коробкам.
+  receivedQty?: number | null;
 };
 
 export type PackingItemMetricsSource = PackingItemCartonSource & {
@@ -92,16 +94,35 @@ export function expandItemCartons(item: PackingItemCartonSource): number[] {
   return nos;
 }
 
-export function initialQtyPerCarton(item: PackingItemCartonSource): number {
-  const cartons = expandItemCartons(item);
-  if (cartons.length === 0) return 0;
+function baseInitialQtyPerCarton(item: PackingItemCartonSource, cartonCount: number): number {
   if (item.pcsPerCarton != null && item.pcsPerCarton > 0) {
     return item.pcsPerCarton;
   }
   if (item.totalPcs != null && item.totalPcs > 0) {
-    return roundQty(item.totalPcs / cartons.length);
+    return roundQty(item.totalPcs / cartonCount);
   }
   return 0;
+}
+
+// Приход по каждой коробке позиции. Если указано фактически принятое
+// количество (receivedQty), распределяем его по коробкам: в последнюю
+// коробку уходит остаток округления, чтобы сумма сошлась с фактом.
+export function itemCartonInitials(item: PackingItemCartonSource): number[] {
+  const cartons = expandItemCartons(item);
+  if (cartons.length === 0) return [];
+  if (item.receivedQty != null && item.receivedQty >= 0) {
+    const total = roundQty(item.receivedQty);
+    const base = roundQty(total / cartons.length);
+    const initials = cartons.map(() => base);
+    initials[initials.length - 1] = roundQty(total - base * (cartons.length - 1));
+    return initials;
+  }
+  const perCarton = baseInitialQtyPerCarton(item, cartons.length);
+  return cartons.map(() => perCarton);
+}
+
+export function initialQtyPerCarton(item: PackingItemCartonSource): number {
+  return itemCartonInitials(item)[0] ?? 0;
 }
 
 export function allocationKey(packingItemId: string, cartonNo: number) {
@@ -150,14 +171,16 @@ export function buildCartonSlots(input: {
   for (const item of input.items) {
     const cartonNos = expandItemCartons(item);
     if (cartonNos.length === 0) continue;
-    const initial = initialQtyPerCarton(item);
-    if (initial <= 0) continue;
+    const initials = itemCartonInitials(item);
     const metrics = cartonMetrics(item);
 
     const productName =
       item.mappedName.trim() || item.supplierName.trim() || "Без названия";
 
-    for (const cartonNo of cartonNos) {
+    for (let index = 0; index < cartonNos.length; index += 1) {
+      const cartonNo = cartonNos[index]!;
+      const initial = initials[index] ?? 0;
+      if (initial <= 0) continue;
       const key = allocationKey(item.id, cartonNo);
       const used = input.usedByKey[key] ?? 0;
       const available = roundQty(Math.max(0, initial - used));
@@ -271,14 +294,15 @@ export function remainingPcsForItem(
 ): number | null {
   const cartonNos = expandItemCartons(item);
   if (cartonNos.length === 0) {
+    if (item.receivedQty != null) return roundQty(item.receivedQty);
     if (item.totalPcs == null) return null;
     return item.totalPcs;
   }
-  const initial = initialQtyPerCarton(item);
+  const initials = itemCartonInitials(item);
   let remaining = 0;
-  for (const cartonNo of cartonNos) {
-    const used = usedByKey[allocationKey(item.id, cartonNo)] ?? 0;
-    remaining += Math.max(0, initial - used);
+  for (let index = 0; index < cartonNos.length; index += 1) {
+    const used = usedByKey[allocationKey(item.id, cartonNos[index]!)] ?? 0;
+    remaining += Math.max(0, (initials[index] ?? 0) - used);
   }
   return roundQty(remaining);
 }

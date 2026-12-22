@@ -2,12 +2,8 @@ import Link from "next/link";
 import { AppHeader, PageShell, Panel, StatusBadge } from "@/components/ui";
 import { prisma } from "@/lib/prisma";
 import { summarizeItems } from "@/lib/packing-list";
-import {
-  formatDateTime,
-  formatNumber,
-  shipmentStatusLabel,
-  shipmentStatusTone,
-} from "@/lib/format";
+import { formatDateTime, formatNumber } from "@/lib/format";
+import { shipmentStatusLabel, shipmentStatusTone } from "@/lib/shipment-status";
 
 export const dynamic = "force-dynamic";
 

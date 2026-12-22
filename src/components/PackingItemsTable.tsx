@@ -20,6 +20,7 @@ export type PackingTableItem = {
   mappedArticle: string;
   pcsPerCarton: number | null;
   totalPcs: number | null;
+  receivedQty: number | null;
   totalCartons: number | null;
   grossWeightPerCarton: number | null;
   totalGrossWeight: number | null;
@@ -36,6 +37,7 @@ type FieldKey =
   | "cartons"
   | "pcsPerCarton"
   | "totalPcs"
+  | "remaining"
   | "totalCartons"
   | "grossWeightPerCarton"
   | "totalGrossWeight"
@@ -55,6 +57,7 @@ type NewRowDraft = {
   cartonLabel: string;
   pcsPerCarton: string;
   totalPcs: string;
+  remaining: string;
   totalCartons: string;
   grossWeightPerCarton: string;
   totalGrossWeight: string;
@@ -87,6 +90,7 @@ function emptyNewRow(key: string): NewRowDraft {
     cartonLabel: "",
     pcsPerCarton: "",
     totalPcs: "",
+    remaining: "",
     totalCartons: "",
     grossWeightPerCarton: "",
     totalGrossWeight: "",
@@ -101,6 +105,7 @@ function emptyNewRow(key: string): NewRowDraft {
 const FIELD_LABELS: Record<string, string> = {
   pcsPerCarton: "Шт / кор.",
   totalPcs: "Всего шт",
+  remaining: "Остаток шт",
   totalCartons: "Коробок",
   grossWeightPerCarton: "Вес / кор., кг",
   totalGrossWeight: "Всего кг",
@@ -263,6 +268,12 @@ function buildCandidate(item: Item, draft: Draft, countOwner: boolean) {
     candidate.totalPcs = round3(pcsPerCarton * totalCartons);
   }
 
+  // «Остаток шт» правят в штуках на сейчас; сервер сам переведёт его
+  // в фактически принятое количество с учётом расхода.
+  if (draft.remaining !== undefined) {
+    candidate.remainingQty = parseNumberInput(draft.remaining, FIELD_LABELS.remaining!);
+  }
+
   let weightPerCarton = item.grossWeightPerCarton;
   let weightChanged = false;
   if (draft.grossWeightPerCarton !== undefined) {
@@ -412,6 +423,15 @@ export function PackingItemsTable({
       const draft = drafts[item.id];
       if (!draft) continue;
       const candidate = buildCandidate(item, draft, cartonCountOwnerIds.has(item.id));
+      if ("remainingQty" in candidate) {
+        const typed = candidate.remainingQty as number | null;
+        const current = remainingById[item.id] ?? null;
+        // Остаток не изменился — переопределение не нужно, пусть считается как раньше.
+        const unchangedNumber =
+          typed != null && current != null && Math.abs(typed - current) < 1e-9;
+        const unchangedEmpty = typed == null && item.receivedQty == null;
+        if (unchangedNumber || unchangedEmpty) delete candidate.remainingQty;
+      }
       const data: Record<string, unknown> = {};
       const current = item as unknown as Record<string, unknown>;
       for (const [key, value] of Object.entries(candidate)) {
@@ -443,6 +463,8 @@ export function PackingItemsTable({
         const value = parseNumberInput(row[field], FIELD_LABELS[field] ?? field);
         if (value != null) payload[field] = value;
       }
+      const remaining = parseNumberInput(row.remaining, FIELD_LABELS.remaining!);
+      if (remaining != null) payload.remainingQty = remaining;
       payloads.push(payload);
     }
     return payloads;
@@ -609,7 +631,7 @@ export function PackingItemsTable({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-2">
         <div className="text-xs text-[var(--muted)]">
           {editing
-            ? "Правьте значения в колонках, добавляйте и удаляйте строки. Enter — сохранить, Esc — отмена. Пустое поле — значения нет."
+            ? "Правьте значения в колонках, добавляйте и удаляйте строки. Enter — сохранить, Esc — отмена. Пустое поле — значения нет. «Остаток шт» задаёт фактически принятое количество, если оно не совпадает с «шт / кор. × коробок»."
             : "Если шаблон пакинг-листа отличается, значения колонок можно поправить вручную, а строки — добавить или удалить."}
           {editing && deletedIds.size > 0 ? (
             <button
@@ -809,7 +831,35 @@ export function PackingItemsTable({
                   </td>
 
                   <td className="col-center">
-                    {remaining == null ? "—" : formatNumber(remaining)}
+                    {editing ? (
+                      <CellInput
+                        value={draftText(
+                          item.id,
+                          "remaining",
+                          remaining == null ? "" : inputValue(remaining),
+                        )}
+                        onChange={(value) => setDraftField(item.id, "remaining", value)}
+                        label="Остаток штук"
+                        dirty={hasDraft(item.id, "remaining")}
+                      />
+                    ) : remaining == null ? (
+                      "—"
+                    ) : (
+                      <span
+                        className={
+                          item.receivedQty != null
+                            ? "cursor-help underline decoration-dotted underline-offset-2"
+                            : undefined
+                        }
+                        title={
+                          item.receivedQty != null
+                            ? `Остаток задан вручную: фактически принято ${formatNumber(item.receivedQty)} шт`
+                            : undefined
+                        }
+                      >
+                        {formatNumber(remaining)}
+                      </span>
+                    )}
                   </td>
 
                   {isGroupStart && box && owners ? (
@@ -1035,7 +1085,12 @@ export function PackingItemsTable({
                   />
                 </td>
                 <td className="col-center">
-                  <span className="text-[var(--muted)]">—</span>
+                  <CellInput
+                    value={row.remaining}
+                    onChange={(value) => updateNewRowField(row.key, "remaining", value)}
+                    label="Остаток штук"
+                    dirty={row.remaining !== ""}
+                  />
                 </td>
                 <td className="col-center col-cartons">
                   <CellInput

@@ -6,6 +6,7 @@ import { requireApiUser } from "@/lib/auth";
 import { logActivity } from "@/lib/activity";
 import { parsePackingList } from "@/lib/packing-list";
 import { applyMappingsToItems } from "@/lib/catalog";
+import { DEFAULT_SHIPMENT_STATUS } from "@/lib/shipment-status";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -73,7 +74,9 @@ export async function POST(
       prisma.shipment.update({
         where: { id },
         data: {
-          status: "uploaded",
+          // Черновик после загрузки файла становится «Пакинг-лист загружен»,
+          // а статус, выставленный вручную, не перетираем.
+          ...(shipment.status === DEFAULT_SHIPMENT_STATUS ? { status: "uploaded" } : {}),
           packingFileName: originalName,
           packingFilePath: relativePath,
           packingUploadedAt: new Date(),
